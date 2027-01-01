@@ -10,6 +10,7 @@ from analytics import (
 
 MESSY_PATH = SAMPLE_PATH.parent / "sample_messy_ar.csv"
 CHART_COLOR = "#3b6ea5"
+DELIMITER_LABELS = {",": "فاصلة (,)", ";": "فاصلة منقوطة (;)", "\t": "Tab"}
 
 st.set_page_config(page_title="StoreScope - تحليل مبيعات", layout="wide")
 st.markdown(
@@ -58,12 +59,14 @@ except ValueError as exc:
 
 raw = loaded.table
 if loaded.encoding:
-    st.sidebar.caption(f"الترميز: {loaded.encoding} — الفاصل: {loaded.delimiter!r}")
+    delimiter = DELIMITER_LABELS.get(loaded.delimiter, loaded.delimiter)
+    st.sidebar.caption(f"الترميز: {loaded.encoding} — الفاصل: {delimiter}")
 
 guess = detect_mapping(raw.columns)
 options = ["—"] + [str(column) for column in raw.columns]
+unclear = any(FIELDS[field][1] and field not in guess for field in FIELDS)
 
-with st.expander("ربط الأعمدة", expanded=True):
+with st.expander("ربط الأعمدة", expanded=unclear):
     st.write("راجع العمود المقابل لكل حقل قبل التحليل. الأعمدة المعلّمة بـ * مطلوبة.")
     mapping = {}
     pairs = list(FIELDS.items())
