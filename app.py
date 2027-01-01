@@ -11,6 +11,19 @@ from analytics import (
 MESSY_PATH = SAMPLE_PATH.parent / "sample_messy_ar.csv"
 CHART_COLOR = "#3b6ea5"
 DELIMITER_LABELS = {",": "فاصلة (,)", ";": "فاصلة منقوطة (;)", "\t": "Tab"}
+ARABIC_COLUMNS = {field: label for field, (label, _) in FIELDS.items()}
+ARABIC_COLUMNS.update({
+    "revenue": "الإيراد",
+    "profit": "الربح",
+    "units": "الوحدات",
+    "orders": "عدد الطلبات",
+    "source_row": "رقم الصف في الملف",
+    "reason": "السبب",
+})
+
+
+def arabic(frame):
+    return frame.rename(columns=ARABIC_COLUMNS)
 
 st.set_page_config(page_title="StoreScope - تحليل مبيعات", layout="wide")
 st.markdown(
@@ -117,9 +130,9 @@ if prepared.duplicate_count or prepared.rejected.shape[0] or prepared.cost_missi
         st.dataframe(notes, hide_index=True, width="stretch")
         if prepared.duplicate_count:
             st.write(f"أُزيل {prepared.duplicate_count} صف مكرر قبل الحساب حتى لا يُحسب مرتين.")
-            st.dataframe(prepared.duplicate_rows, hide_index=True, width="stretch")
+            st.dataframe(arabic(prepared.duplicate_rows), hide_index=True, width="stretch")
         if len(prepared.rejected):
-            st.dataframe(prepared.rejected, hide_index=True, width="stretch")
+            st.dataframe(arabic(prepared.rejected), hide_index=True, width="stretch")
         st.caption(f"صيغة التاريخ المستخدمة: {DATE_FORMAT_LABELS[prepared.date_format]}")
         if prepared.cost_missing_count:
             st.write(
@@ -191,6 +204,7 @@ with left:
     monthly_chart = px.line(monthly, x="month", y="revenue", markers=True, labels=labels,
                             color_discrete_sequence=[CHART_COLOR], template="simple_white")
     monthly_chart.update_xaxes(type="category")
+    monthly_chart.update_yaxes(rangemode="tozero")
     st.plotly_chart(plain_chart(monthly_chart), width="stretch")
 with right:
     st.caption("الإيرادات حسب الفئة")
@@ -203,7 +217,7 @@ if not per_store.empty:
     store_chart = px.bar(per_store, x="store", y="revenue", labels=labels,
                          color_discrete_sequence=[CHART_COLOR], template="simple_white")
     st.plotly_chart(plain_chart(store_chart, height=320), width="stretch")
-    st.dataframe(per_store, hide_index=True, width="stretch")
+    st.dataframe(arabic(per_store), hide_index=True, width="stretch")
     best_store = per_store.iloc[0]
     st.write(f"أعلى فرع في الإيرادات: {best_store['store']} "
              f"بإيراد {best_store['revenue']:,.2f} و{int(best_store['orders'])} طلب.")
@@ -211,7 +225,7 @@ else:
     st.write("الملف مافيهوش عمود فرع، فأداء الفروع غير متاح.")
 
 st.subheader("أفضل 10 منتجات")
-st.dataframe(products, hide_index=True, width="stretch")
+st.dataframe(arabic(products), hide_index=True, width="stretch")
 if len(products):
     top = products.iloc[0]
     st.write(f"أعلى منتج في الإيرادات: {top['product']} بإيراد {top['revenue']:,.2f}.")
@@ -224,4 +238,4 @@ st.download_button(
 )
 with st.expander("معاينة البيانات بعد التنظيف"):
     st.caption(f"عدد الصفوف المعروضة: {len(view):,}")
-    st.dataframe(view, hide_index=True, width="stretch")
+    st.dataframe(arabic(view), hide_index=True, width="stretch")
