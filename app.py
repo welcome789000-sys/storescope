@@ -18,7 +18,8 @@ st.markdown(
     <style>
     .block-container {padding-top: 1.8rem; max-width: 1100px; direction: rtl; text-align: right;}
     section[data-testid="stSidebar"] {direction: rtl; text-align: right;}
-    h1, h2, h3 {font-weight: 600; letter-spacing: 0;}
+    h1, h2, h3, h4 {font-weight: 600; letter-spacing: 0; text-align: right;}
+    p, label, .stMarkdown {text-align: right;}
     [data-testid="stDataFrame"] {direction: rtl;}
     </style>
     """,
@@ -174,31 +175,34 @@ if numbers["profit"] is None:
     st.write("الربح غير متاح لأن مفيش عمود تكلفة أو مفيش صف بتكلفة صالحة. "
              "الإيرادات وعدد الطلبات محسوبين عادي.")
 
+monthly, by_category, products, per_store = chart_data(view)
+labels = {"revenue": "الإيراد", "month": "الشهر", "category": "الفئة", "store": "الفرع"}
+
+
+def plain_chart(figure, height=360):
+    figure.update_layout(height=height, margin=dict(l=10, r=10, t=10, b=10))
+    return figure
+
+
 st.subheader("تحليل الإيرادات")
 left, right = st.columns(2)
 with left:
     st.caption("الإيرادات حسب الشهر")
-    st.plotly_chart(
-        px.line(chart_data(view)[0], x="month", y="revenue", markers=True,
-                color_discrete_sequence=[CHART_COLOR], template="simple_white"),
-        width="stretch",
-    )
+    monthly_chart = px.line(monthly, x="month", y="revenue", markers=True, labels=labels,
+                            color_discrete_sequence=[CHART_COLOR], template="simple_white")
+    monthly_chart.update_xaxes(type="category")
+    st.plotly_chart(plain_chart(monthly_chart), width="stretch")
 with right:
     st.caption("الإيرادات حسب الفئة")
-    st.plotly_chart(
-        px.bar(chart_data(view)[1], x="category", y="revenue",
-               color_discrete_sequence=[CHART_COLOR], template="simple_white"),
-        width="stretch",
-    )
+    category_chart = px.bar(by_category, x="category", y="revenue", labels=labels,
+                            color_discrete_sequence=[CHART_COLOR], template="simple_white")
+    st.plotly_chart(plain_chart(category_chart), width="stretch")
 
-per_store = store_summary(view)
 if not per_store.empty:
     st.subheader("أداء الفروع")
-    st.plotly_chart(
-        px.bar(per_store, x="store", y="revenue",
-               color_discrete_sequence=[CHART_COLOR], template="simple_white"),
-        width="stretch",
-    )
+    store_chart = px.bar(per_store, x="store", y="revenue", labels=labels,
+                         color_discrete_sequence=[CHART_COLOR], template="simple_white")
+    st.plotly_chart(plain_chart(store_chart, height=320), width="stretch")
     st.dataframe(per_store, hide_index=True, width="stretch")
     best_store = per_store.iloc[0]
     st.write(f"أعلى فرع في الإيرادات: {best_store['store']} "
@@ -207,7 +211,6 @@ else:
     st.write("الملف مافيهوش عمود فرع، فأداء الفروع غير متاح.")
 
 st.subheader("أفضل 10 منتجات")
-products = chart_data(view)[2]
 st.dataframe(products, hide_index=True, width="stretch")
 if len(products):
     top = products.iloc[0]
