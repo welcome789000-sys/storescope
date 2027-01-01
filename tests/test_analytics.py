@@ -72,6 +72,10 @@ def test_detected_format_is_reported_and_ambiguity_is_flagged():
     month_first = detect_date_format(["05/13/2026"])
     assert month_first["format"] == "mdy"
 
+    iso = detect_date_format(["2026-01-05", "2026-02-02"])
+    assert iso["format"] == "ymd"
+    assert "2026-01-05" in iso["note"]
+
 
 def test_iso_dates_stay_correct_whatever_format_is_chosen():
     assert parse_date("2026-01-05", "dmy") == pd.Timestamp("2026-01-05")

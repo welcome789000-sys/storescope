@@ -207,6 +207,7 @@ def detect_date_format(values):
             continue
         if parts[0] == "ymd":
             iso += 1
+            example = example or value.strip()
             continue
         first, second = parts[1], parts[2]
         if first > 12 >= second:
