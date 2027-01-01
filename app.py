@@ -3,107 +3,219 @@ import plotly.express as px
 import streamlit as st
 
 from analytics import (
-    SAMPLE_PATH, calculate_metrics, chart_data, filter_data, prepare_data, read_upload,
+    DATE_FORMAT_LABELS, FIELDS, SAMPLE_PATH, calculate_metrics, chart_data,
+    detect_date_format, detect_mapping, filter_data, prepare_data, read_upload,
+    store_summary,
 )
 
-st.set_page_config(page_title="StoreScope", page_icon="📊", layout="wide")
-st.markdown("""
-<style>
-.block-container {padding-top: 1.5rem; direction: rtl;}
-[data-testid="stMetric"] {background: #f7f9fc; padding: 14px; border-radius: 12px;}
-</style>
-""", unsafe_allow_html=True)
-st.title("📊 StoreScope")
-st.caption("منصة مبسطة لتحليل بيانات المتاجر الإلكترونية")
+MESSY_PATH = SAMPLE_PATH.parent / "sample_messy_ar.csv"
+CHART_COLOR = "#3b6ea5"
 
+st.set_page_config(page_title="StoreScope - تحليل مبيعات", layout="wide")
+st.markdown(
+    """
+    <style>
+    .block-container {padding-top: 1.8rem; max-width: 1100px; direction: rtl; text-align: right;}
+    section[data-testid="stSidebar"] {direction: rtl; text-align: right;}
+    h1, h2, h3 {font-weight: 600; letter-spacing: 0;}
+    [data-testid="stDataFrame"] {direction: rtl;}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
-def reset_upload():
-    st.session_state["upload_version"] = st.session_state.get("upload_version", 0) + 1
+st.title("StoreScope")
+st.caption("تحليل مبيعات المتاجر: الإيرادات والأرباح وأداء الفروع")
 
+st.sidebar.subheader("مصدر البيانات")
+source = st.sidebar.radio(
+    "اختر الملف",
+    ["البيانات التجريبية", "ملف تجريبي فيه أخطاء شائعة", "ملف من جهازي"],
+    index=0,
+    label_visibility="collapsed",
+)
 
-st.sidebar.header("البيانات")
-version = st.session_state.get("upload_version", 0)
-uploaded = st.sidebar.file_uploader("ارفع ملف CSV أو Excel", type=["csv", "xlsx"], key=f"upload_{version}")
-st.sidebar.button("استخدم البيانات التجريبية", on_click=reset_upload, use_container_width=True)
-day_first = st.sidebar.checkbox("التاريخ يوم/شهر/سنة للمدخلات غير الواضحة", value=False)
+uploaded = None
+if source == "ملف من جهازي":
+    uploaded = st.sidebar.file_uploader("ارفع ملف CSV أو Excel", type=["csv", "xlsx"])
 
 try:
-    if uploaded is None:
-        raw = read_upload(SAMPLE_PATH.read_bytes(), SAMPLE_PATH.name)
-        st.sidebar.caption("المصدر: البيانات التجريبية")
+    if source == "ملف من جهازي":
+        if uploaded is None:
+            st.info("ارفع ملف من الشريط الجانبي، أو اختر البيانات التجريبية.")
+            st.stop()
+        loaded = read_upload(uploaded.getvalue(), uploaded.name)
+        st.sidebar.caption(f"الملف: {uploaded.name}")
+    elif source == "ملف تجريبي فيه أخطاء شائعة":
+        loaded = read_upload(MESSY_PATH.read_bytes(), MESSY_PATH.name)
+        st.sidebar.caption("ملف تجريبي: أعمدة عربية، تواريخ يوم-شهر، صفوف مكررة، وتكلفة ناقصة.")
     else:
-        raw = read_upload(uploaded.getvalue(), uploaded.name)
-        st.sidebar.caption(f"المصدر: {uploaded.name}")
-except Exception as exc:
-    st.error(f"تعذر تجهيز البيانات: {exc}")
+        loaded = read_upload(SAMPLE_PATH.read_bytes(), SAMPLE_PATH.name)
+        st.sidebar.caption("الملف: البيانات التجريبية")
+except ValueError as exc:
+    st.error(str(exc))
     st.stop()
+
+raw = loaded.table
+if loaded.encoding:
+    st.sidebar.caption(f"الترميز: {loaded.encoding} — الفاصل: {loaded.delimiter!r}")
+
+guess = detect_mapping(raw.columns)
+options = ["—"] + [str(column) for column in raw.columns]
+
+with st.expander("ربط الأعمدة", expanded=True):
+    st.write("راجع العمود المقابل لكل حقل قبل التحليل. الأعمدة المعلّمة بـ * مطلوبة.")
+    mapping = {}
+    pairs = list(FIELDS.items())
+    for start in range(0, len(pairs), 2):
+        columns = st.columns(2)
+        for offset, (field, (label, needed)) in enumerate(pairs[start:start + 2]):
+            picked = guess.get(field)
+            index = options.index(str(picked)) if picked is not None and str(picked) in options else 0
+            choice = columns[offset].selectbox(
+                f"{label}{' *' if needed else ''}", options, index=index, key=f"map_{field}"
+            )
+            if choice != "—":
+                mapping[field] = choice
+
+missing = [FIELDS[field][0] for field in FIELDS if FIELDS[field][1] and field not in mapping]
+if missing:
+    st.error("لم يتم ربط: " + "، ".join(missing))
+    st.stop()
+
+date_column = mapping["order_date"]
+found = detect_date_format(raw[date_column])
+date_keys = list(DATE_FORMAT_LABELS)
+st.sidebar.subheader("صيغة التاريخ")
+date_format = st.sidebar.selectbox(
+    "صيغة عمود التاريخ", date_keys, index=date_keys.index(found["format"]),
+    format_func=lambda key: DATE_FORMAT_LABELS[key],
+)
+st.sidebar.caption(found["note"])
+if found["ambiguous"]:
+    st.sidebar.warning("التواريخ في الملف تحتمل قراءتين، اختر الصيغة الصحيحة قبل ما تعتمد النتائج.")
 
 try:
-    prepared = prepare_data(raw, day_first=day_first)
+    prepared = prepare_data(raw, mapping, date_format=date_format)
 except ValueError as exc:
-    st.error(f"تعذر تجهيز البيانات: {exc}")
+    st.error(str(exc))
     st.stop()
 
-df = prepared.accepted
-with st.expander("تقرير جودة البيانات", expanded=not prepared.rejected.empty):
-    a, b = st.columns(2)
-    a.metric("الصفوف المقبولة", len(df))
-    b.metric("الصفوف المرفوضة", len(prepared.rejected))
-    if not prepared.rejected.empty:
-        st.dataframe(prepared.rejected, use_container_width=True, hide_index=True)
-    if st.checkbox("عرض أرقام الصفوف المقبولة"):
-        accepted_rows = pd.DataFrame({"source_row": df.index + 2, "reason": "مقبول"})
-        st.dataframe(accepted_rows, use_container_width=True, hide_index=True)
-    if prepared.cost_issues:
-        st.warning(f"تكلفة مفقودة أو غير صالحة في {prepared.cost_issues} صف مقبول. لن يعرض الربح الإجمالي حتى تكتمل التكاليف.")
+sales = prepared.accepted
 
-if df.empty:
-    st.warning("لا توجد صفوف صالحة للتحليل. راجع تقرير جودة البيانات والأعمدة المطلوبة.")
+if prepared.duplicate_count or prepared.rejected.shape[0] or prepared.cost_missing_count:
+    with st.expander("تقرير جودة البيانات", expanded=True):
+        notes = pd.DataFrame({
+            "البند": ["صفوف مقبولة", "صفوف مكررة أُزيلت", "صفوف مرفوضة", "صفوف بلا تكلفة"],
+            "العدد": [len(sales), prepared.duplicate_count, len(prepared.rejected),
+                      prepared.cost_missing_count],
+        })
+        st.dataframe(notes, hide_index=True, width="stretch")
+        if prepared.duplicate_count:
+            st.write(f"أُزيل {prepared.duplicate_count} صف مكرر قبل الحساب حتى لا يُحسب مرتين.")
+            st.dataframe(prepared.duplicate_rows, hide_index=True, width="stretch")
+        if len(prepared.rejected):
+            st.dataframe(prepared.rejected, hide_index=True, width="stretch")
+        st.caption(f"صيغة التاريخ المستخدمة: {DATE_FORMAT_LABELS[prepared.date_format]}")
+        if prepared.cost_missing_count:
+            st.write(
+                f"الربح محسوب على {prepared.profit_rows} صف فيه تكلفة، "
+                f"واستبعدنا {prepared.cost_missing_count} صف ناقص التكلفة."
+            )
+
+if sales.empty:
+    st.warning("لا توجد صفوف صالحة للتحليل. راجع ربط الأعمدة وتقرير جودة البيانات.")
     st.stop()
 
-st.sidebar.subheader("تصفية النتائج")
-min_date, max_date = df["order_date"].min().date(), df["order_date"].max().date()
-date_range = st.sidebar.date_input("الفترة", value=(min_date, max_date), min_value=min_date,
-                                   max_value=max_date, key=f"dates_{min_date}_{max_date}")
-categories = sorted(df["category"].unique())
-chosen = st.sidebar.multiselect("الفئات", categories, default=categories, key=f"categories_{tuple(categories)}")
-if len(date_range) != 2:
-    st.info("أكمل تحديد بداية الفترة ونهايتها.")
+st.sidebar.subheader("تصفية")
+first_day, last_day = sales["order_date"].min().date(), sales["order_date"].max().date()
+period = st.sidebar.date_input("الفترة", value=(first_day, last_day),
+                               min_value=first_day, max_value=last_day)
+categories = sorted(sales["category"].unique())
+chosen_categories = st.sidebar.multiselect("الفئات", categories, default=categories)
+chosen_stores = None
+if "store" in sales.columns:
+    stores = sorted(sales["store"].unique())
+    chosen_stores = st.sidebar.multiselect("الفروع", stores, default=stores)
+if len(period) != 2:
+    st.info("حدد بداية الفترة ونهايتها.")
     st.stop()
-filtered = filter_data(df, date_range[0], date_range[1], chosen)
-if filtered.empty:
+
+view = filter_data(sales, period[0], period[1], chosen_categories, chosen_stores)
+if view.empty:
     st.warning("لا توجد بيانات مطابقة للفلاتر الحالية.")
     st.stop()
 
-m = calculate_metrics(filtered)
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("إجمالي الإيرادات", f"{m['revenue']:,.2f}")
-c2.metric("عدد الطلبات", f"{m['orders']:,}")
-c3.metric("الوحدات المباعة", f"{m['units']:,.0f}")
-c4.metric("متوسط قيمة الطلب", f"{m['avg_order']:,.2f}")
-if m["profit"] is not None:
-    p1, p2 = st.columns(2)
-    p1.metric("الربح التقديري", f"{m['profit']:,.2f}")
-    p2.metric("هامش الربح", f"{m['margin']:.1f}%" if m["margin"] is not None else "غير متاح")
-else:
-    st.info("الربح غير متاح دون تكلفة صالحة لكل صف محدد في النتائج. أضف أو أكمل عمود cost_per_unit.")
+numbers = calculate_metrics(view)
 
-monthly, by_cat, products = chart_data(filtered)
+summary_rows = [
+    ("إجمالي الإيرادات", f"{numbers['revenue']:,.2f}"),
+    ("عدد الطلبات", f"{numbers['orders']:,}"),
+    ("الوحدات المباعة", f"{numbers['units']:,.0f}"),
+    ("متوسط قيمة الطلب", f"{numbers['avg_order']:,.2f}"),
+]
+if numbers["profit"] is not None:
+    summary_rows.append(("الربح التقديري", f"{numbers['profit']:,.2f}"))
+    if numbers["margin"] is not None:
+        summary_rows.append(("هامش الربح", f"{numbers['margin']:.1f}%"))
+    if numbers["profit_excluded"]:
+        summary_rows.append((
+            "صفوف بلا تكلفة (خارج حساب الربح)",
+            f"{numbers['profit_excluded']:,}",
+        ))
+
+st.subheader("ملخص الفترة")
+st.dataframe(pd.DataFrame(summary_rows, columns=["المؤشر", "القيمة"]),
+             hide_index=True, width="stretch")
+if numbers["profit"] is None:
+    st.write("الربح غير متاح لأن مفيش عمود تكلفة أو مفيش صف بتكلفة صالحة. "
+             "الإيرادات وعدد الطلبات محسوبين عادي.")
+
 st.subheader("تحليل الإيرادات")
 left, right = st.columns(2)
 with left:
-    st.plotly_chart(px.line(monthly, x="month", y="revenue", markers=True, title="الإيرادات حسب الشهر"), use_container_width=True)
+    st.caption("الإيرادات حسب الشهر")
+    st.plotly_chart(
+        px.line(chart_data(view)[0], x="month", y="revenue", markers=True,
+                color_discrete_sequence=[CHART_COLOR], template="simple_white"),
+        width="stretch",
+    )
 with right:
-    st.plotly_chart(px.bar(by_cat, x="category", y="revenue", title="الإيرادات حسب الفئة"), use_container_width=True)
+    st.caption("الإيرادات حسب الفئة")
+    st.plotly_chart(
+        px.bar(chart_data(view)[1], x="category", y="revenue",
+               color_discrete_sequence=[CHART_COLOR], template="simple_white"),
+        width="stretch",
+    )
+
+per_store = store_summary(view)
+if not per_store.empty:
+    st.subheader("أداء الفروع")
+    st.plotly_chart(
+        px.bar(per_store, x="store", y="revenue",
+               color_discrete_sequence=[CHART_COLOR], template="simple_white"),
+        width="stretch",
+    )
+    st.dataframe(per_store, hide_index=True, width="stretch")
+    best_store = per_store.iloc[0]
+    st.write(f"أعلى فرع في الإيرادات: {best_store['store']} "
+             f"بإيراد {best_store['revenue']:,.2f} و{int(best_store['orders'])} طلب.")
+else:
+    st.write("الملف مافيهوش عمود فرع، فأداء الفروع غير متاح.")
+
 st.subheader("أفضل 10 منتجات")
-st.dataframe(products, use_container_width=True, hide_index=True)
-st.success(f"أعلى منتج من حيث الإيرادات: {products.iloc[0]['product']}.")
+products = chart_data(view)[2]
+st.dataframe(products, hide_index=True, width="stretch")
+if len(products):
+    top = products.iloc[0]
+    st.write(f"أعلى منتج في الإيرادات: {top['product']} بإيراد {top['revenue']:,.2f}.")
+
 st.download_button(
     "تنزيل النتائج المفلترة CSV",
-    data=filtered.to_csv(index=False).encode("utf-8-sig"),
+    data=view.to_csv(index=False).encode("utf-8-sig"),
     file_name="storescope-filtered-sales.csv",
     mime="text/csv",
 )
 with st.expander("معاينة البيانات بعد التنظيف"):
-    st.caption(f"عدد الصفوف المعروضة: {len(filtered):,}")
-    st.dataframe(filtered, use_container_width=True, hide_index=True)
+    st.caption(f"عدد الصفوف المعروضة: {len(view):,}")
+    st.dataframe(view, hide_index=True, width="stretch")
